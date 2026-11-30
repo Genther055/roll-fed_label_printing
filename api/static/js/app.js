@@ -669,10 +669,26 @@ async function compressPdfFileWithPdfJs(file) {
     return new Promise((resolve) => {
       canvas.toBlob((blob) => {
         if (!blob) return resolve(file);
-        const optFile = new File([blob], file.name.replace(/\.[^/.]+$/, "") + ".png", { type: 'image/png' });
-        optFile.extractedWidthMm = extractedWidthMm;
-        optFile.extractedHeightMm = extractedHeightMm;
-        resolve(optFile);
+        // If PNG exceeds 4.0 MB, encode as high-quality JPEG (quality 0.92) to strictly remain within Vercel limits
+        if (blob.size > 4.0 * 1024 * 1024) {
+          canvas.toBlob((jpegBlob) => {
+            if (!jpegBlob || jpegBlob.size >= blob.size) {
+              const optFile = new File([blob], file.name.replace(/\.[^/.]+$/, "") + ".png", { type: 'image/png' });
+              optFile.extractedWidthMm = extractedWidthMm;
+              optFile.extractedHeightMm = extractedHeightMm;
+              return resolve(optFile);
+            }
+            const optJpeg = new File([jpegBlob], file.name.replace(/\.[^/.]+$/, "") + ".jpg", { type: 'image/jpeg' });
+            optJpeg.extractedWidthMm = extractedWidthMm;
+            optJpeg.extractedHeightMm = extractedHeightMm;
+            resolve(optJpeg);
+          }, 'image/jpeg', 0.92);
+        } else {
+          const optFile = new File([blob], file.name.replace(/\.[^/.]+$/, "") + ".png", { type: 'image/png' });
+          optFile.extractedWidthMm = extractedWidthMm;
+          optFile.extractedHeightMm = extractedHeightMm;
+          resolve(optFile);
+        }
       }, 'image/png');
     });
   } catch (err) {
@@ -721,6 +737,7 @@ async function compressImageFile(file, maxDimension = 3600, quality = 0.92) {
 }
 
 async function uploadFile(file) {
+  const isVercel = window.location.hostname.includes('vercel.app');
   const MAX_BYTES = 4.5 * 1024 * 1024;
   let fileToUpload = file;
 
@@ -728,17 +745,14 @@ async function uploadFile(file) {
   const dropzoneLoading = document.getElementById('dropzoneLoading');
   const dropzoneText = dropzoneLoading?.querySelector('div');
 
-  // If file exceeds Vercel 4.5 MB limit
-  if (file.size > MAX_BYTES) {
+  // If running on Vercel and file exceeds serverless 4.5 MB limit
+  if (isVercel && file.size > MAX_BYTES) {
     const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
     
-    // Alert notification as requested by user
-    alert(`Файл завеликий (${sizeMb} МБ).\nЗараз макет буде автоматично оптимізовано та стиснуто без втрати якості (300 DPI) безпосередньо в програмі.`);
-
     if (dropzoneContent && dropzoneLoading) {
       dropzoneContent.classList.add('hidden');
       dropzoneLoading.classList.remove('hidden');
-      if (dropzoneText) dropzoneText.innerText = 'Оптимізація та компресія макета (300 DPI)...';
+      if (dropzoneText) dropzoneText.innerText = `Оптимізація та компресія макета (300 DPI, ${sizeMb} МБ)...`;
     }
 
     try {
@@ -752,7 +766,7 @@ async function uploadFile(file) {
     }
 
     if (fileToUpload.size > MAX_BYTES) {
-      alert(`Не вдалося зменшити файл нижче 4.5 МБ (поточний розмір: ${(fileToUpload.size / (1024 * 1024)).toFixed(1)} МБ). Будь ласка, збережіть PDF зі стандартною Flate/JPEG компресією 300 DPI.`);
+      alert(`Файл завеликий для хмарного Vercel (${(file.size / (1024 * 1024)).toFixed(1)} МБ).\nБудь ласка, запустіть програму локально на комп'ютері через start.bat (http://localhost:8088), де можна завантажувати файли будь-якого розміру без обмежень!`);
       if (dropzoneContent && dropzoneLoading) {
         dropzoneLoading.classList.add('hidden');
         dropzoneContent.classList.remove('hidden');
@@ -760,7 +774,7 @@ async function uploadFile(file) {
       }
       return;
     }
-  } else if (file.size > 3.0 * 1024 * 1024 && file.type.startsWith('image/')) {
+  } else if (isVercel && file.size > 3.0 * 1024 * 1024 && file.type.startsWith('image/')) {
     fileToUpload = await compressImageFile(file);
   }
 
