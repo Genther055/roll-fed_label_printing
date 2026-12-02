@@ -154,7 +154,8 @@ function applyFileInspection(info, filename, type) {
     total_width_mm: info.total_width_mm || info.cut_width_mm,
     total_height_mm: info.total_height_mm || info.cut_height_mm,
     cut_width_mm: info.cut_width_mm,
-    cut_height_mm: info.cut_height_mm
+    cut_height_mm: info.cut_height_mm,
+    cut_contour_points: info.cut_contour_points || null
   };
   currentPreviewUrl = info.preview_data_url;
 

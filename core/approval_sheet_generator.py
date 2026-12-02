@@ -92,6 +92,9 @@ def generate_approval_pdf(
     no_branding = bool(data.get("no_branding", False))
     raw_show_cut = data.get("show_cut_contour", True)
     show_cut_contour = raw_show_cut if isinstance(raw_show_cut, bool) else str(raw_show_cut).lower() not in ("false", "0", "no")
+    cut_contour_points = data.get("cut_contour_points")
+    if not isinstance(cut_contour_points, list) or len(cut_contour_points) < 3:
+        cut_contour_points = None
     winding_scheme = int(data.get("winding_scheme", 1))
     rot_map = {1: 0, 2: 180, 3: 90, 4: 270}
     if "roll_rotation" in data and data.get("roll_rotation") not in (None, ""):
@@ -343,7 +346,16 @@ def generate_approval_pdf(
                 cut_rect = placed_rect
 
             if show_cut_contour:
-                if is_circle:
+                if cut_contour_points:
+                    poly_pts = [
+                        fitz.Point(
+                            placed_rect.x0 + pt[0] * placed_rect.width,
+                            placed_rect.y0 + pt[1] * placed_rect.height
+                        )
+                        for pt in cut_contour_points
+                    ]
+                    page.draw_polyline(poly_pts, color=c_magenta, width=1.2, dashes="[5 3] 0", closePath=True)
+                elif is_circle:
                     page.draw_rect(cut_rect, color=(0.55, 0.60, 0.65), width=0.4, dashes="[2.5 2] 0")
                     page.draw_oval(cut_rect, color=c_magenta, width=1.2, dashes="[5 3] 0")
                 else:
@@ -489,7 +501,21 @@ def generate_approval_pdf(
 
         # Draw cut contour line on top (optional for custom die-cut shapes)
         if show_cut_contour:
-            if is_circle:
+            if cut_contour_points:
+                web_poly = []
+                for pt in cut_contour_points:
+                    nx, ny = float(pt[0]), float(pt[1])
+                    if web_rot == 90:
+                        u, v = 1.0 - ny, nx
+                    elif web_rot == 180:
+                        u, v = 1.0 - nx, 1.0 - ny
+                    elif web_rot == 270:
+                        u, v = ny, 1.0 - nx
+                    else:
+                        u, v = nx, ny
+                    web_poly.append(fitz.Point(l_rect.x0 + u * l_rect.width, l_rect.y0 + v * l_rect.height))
+                page.draw_polyline(web_poly, color=c_magenta, width=0.8, dashes="[3 2] 0", closePath=True)
+            elif is_circle:
                 page.draw_rect(c_rect, color=(0.55, 0.60, 0.65), width=0.4, dashes="[2.5 2] 0")
                 page.draw_oval(c_rect, color=c_magenta, width=0.8, dashes="[3 2] 0")
             else:

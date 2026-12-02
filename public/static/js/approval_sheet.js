@@ -3,6 +3,275 @@
 // =============================================================================
 
 let approvalLabelImage = null;
+let _cachedContourKey = '';
+let _cachedContourPoints = null;
+let _lastRenderedContourPoints = null;
+
+// =============================================================================
+// Automatic Shaped Die-Cut Contour Tracer (with Shaped Bleed Inset)
+// =============================================================================
+function _rdpSimplify(pts, eps) {
+  if (pts.length <= 3) return pts;
+  let maxDist = 0;
+  let index = 0;
+  const end = pts.length - 1;
+  const [x1, y1] = pts[0];
+  const [x2, y2] = pts[end];
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const denom = Math.hypot(dx, dy) || 1;
+  for (let i = 1; i < end; i++) {
+    const d = Math.abs(dy * pts[i][0] - dx * pts[i][1] + x2 * y1 - y2 * x1) / denom;
+    if (d > maxDist) {
+      maxDist = d;
+      index = i;
+    }
+  }
+  if (maxDist > eps) {
+    const left = _rdpSimplify(pts.slice(0, index + 1), eps);
+    const right = _rdpSimplify(pts.slice(index), eps);
+    return left.slice(0, -1).concat(right);
+  }
+  return [pts[0], pts[end]];
+}
+
+function traceShapeContourFromImage(img, bleedXRatio, bleedYRatio) {
+  if (!img || !img.complete || !img.naturalWidth || !img.naturalHeight) return null;
+  try {
+    const maxDim = 360;
+    const scale = Math.min(maxDim / img.naturalWidth, maxDim / img.naturalHeight, 1.0);
+    const mw = Math.max(16, Math.round(img.naturalWidth * scale));
+    const mh = Math.max(16, Math.round(img.naturalHeight * scale));
+
+    const off = document.createElement('canvas');
+    off.width = mw;
+    off.height = mh;
+    const octx = off.getContext('2d', { willReadFrequently: true });
+    octx.drawImage(img, 0, 0, mw, mh);
+    const data = octx.getImageData(0, 0, mw, mh).data;
+
+    // 1. Flood-fill background from all 4 image edges (transparent or near-white)
+    const isBg = new Uint8Array(mw * mh);
+    const queue = new Int32Array(mw * mh);
+    let qHead = 0, qTail = 0;
+
+    function isBgPixel(idx) {
+      const p = idx * 4;
+      const a = data[p + 3];
+      if (a < 200) return true;
+      return data[p] > 244 && data[p + 1] > 244 && data[p + 2] > 244;
+    }
+
+    function trySeed(x, y) {
+      const idx = y * mw + x;
+      if (!isBg[idx] && isBgPixel(idx)) {
+        isBg[idx] = 1;
+        queue[qTail++] = idx;
+      }
+    }
+
+    for (let x = 0; x < mw; x++) {
+      trySeed(x, 0);
+      trySeed(x, mh - 1);
+    }
+    for (let y = 1; y < mh - 1; y++) {
+      trySeed(0, y);
+      trySeed(mw - 1, y);
+    }
+
+    while (qHead < qTail) {
+      const idx = queue[qHead++];
+      const x = idx % mw;
+      const y = (idx - x) / mw;
+      if (x > 0) trySeed(x - 1, y);
+      if (x + 1 < mw) trySeed(x + 1, y);
+      if (y > 0) trySeed(x, y - 1);
+      if (y + 1 < mh) trySeed(x, y + 1);
+    }
+
+    let bgCount = 0;
+    for (let i = 0; i < isBg.length; i++) if (isBg[i]) bgCount++;
+    // If < 0.5% background, artwork fills the full rectangle — let standard rect handle it
+    if (bgCount < mw * mh * 0.005) return null;
+
+    // 2. Padded binary foreground mask + Chamfer Distance Transform for shaped bleed inset
+    const pw = mw + 2;
+    const ph = mh + 2;
+    const INF = 1e6;
+    const dist = new Float32Array(pw * ph);
+    const hasBleed = (bleedXRatio > 0.001 || bleedYRatio > 0.001);
+
+    for (let y = 0; y < ph; y++) {
+      for (let x = 0; x < pw; x++) {
+        const pi = y * pw + x;
+        if (x === 0 || y === 0 || x === pw - 1 || y === ph - 1) {
+          dist[pi] = 0;
+        } else {
+          const origIdx = (y - 1) * mw + (x - 1);
+          dist[pi] = isBg[origIdx] ? 0 : INF;
+        }
+      }
+    }
+
+    // Forward pass
+    for (let y = 1; y < ph - 1; y++) {
+      for (let x = 1; x < pw - 1; x++) {
+        const pi = y * pw + x;
+        let d = dist[pi];
+        if (d === 0) continue;
+        const d1 = dist[pi - 1] + 1.0;
+        const d2 = dist[pi - pw] + 1.0;
+        const d3 = dist[pi - pw - 1] + 1.4142;
+        const d4 = dist[pi - pw + 1] + 1.4142;
+        if (d1 < d) d = d1;
+        if (d2 < d) d = d2;
+        if (d3 < d) d = d3;
+        if (d4 < d) d = d4;
+        dist[pi] = d;
+      }
+    }
+    // Backward pass
+    for (let y = ph - 2; y >= 1; y--) {
+      for (let x = pw - 2; x >= 1; x--) {
+        const pi = y * pw + x;
+        let d = dist[pi];
+        if (d === 0) continue;
+        const d1 = dist[pi + 1] + 1.0;
+        const d2 = dist[pi + pw] + 1.0;
+        const d3 = dist[pi + pw + 1] + 1.4142;
+        const d4 = dist[pi + pw - 1] + 1.4142;
+        if (d1 < d) d = d1;
+        if (d2 < d) d = d2;
+        if (d3 < d) d = d3;
+        if (d4 < d) d = d4;
+        dist[pi] = d;
+      }
+    }
+
+    // Shaped erosion radius in mask pixels
+    const erodeR = hasBleed ? Math.max(1.0, ((bleedXRatio * mw) + (bleedYRatio * mh)) / 2.0) : 0.5;
+    const fg = new Uint8Array(pw * ph);
+    let startX = -1, startY = -1;
+    for (let y = 1; y < ph - 1; y++) {
+      for (let x = 1; x < pw - 1; x++) {
+        const pi = y * pw + x;
+        if (dist[pi] >= erodeR) {
+          fg[pi] = 1;
+          if (startX === -1) {
+            startX = x;
+            startY = y;
+          }
+        }
+      }
+    }
+    if (startX === -1) return null;
+
+    // 3. Moore-Neighbor contour tracing (clockwise)
+    const dirs = [
+      [-1, 0], [-1, -1], [0, -1], [1, -1],
+      [1, 0], [1, 1], [0, 1], [-1, 1]
+    ];
+    const contour = [];
+    let cx = startX, cy = startY;
+    let backDir = 0; // entered from left (-1, 0)
+    const maxSteps = pw * ph;
+    let steps = 0;
+
+    do {
+      contour.push([cx - 1, cy - 1]);
+      let found = false;
+      for (let k = 1; k <= 8; k++) {
+        const dIdx = (backDir + k) % 8;
+        const nx = cx + dirs[dIdx][0];
+        const ny = cy + dirs[dIdx][1];
+        if (fg[ny * pw + nx]) {
+          cx = nx;
+          cy = ny;
+          backDir = (dIdx + 4) % 8;
+          found = true;
+          break;
+        }
+      }
+      if (!found) break;
+      steps++;
+    } while ((cx !== startX || cy !== startY) && steps < maxSteps);
+
+    if (contour.length < 8) return null;
+
+    // 4. Simplify polygon with RDP (split closed loop at farthest point)
+    let farIdx = 0, maxD2 = -1;
+    for (let i = 1; i < contour.length; i++) {
+      const dx = contour[i][0] - contour[0][0];
+      const dy = contour[i][1] - contour[0][1];
+      const d2 = dx * dx + dy * dy;
+      if (d2 > maxD2) { maxD2 = d2; farIdx = i; }
+    }
+    const part1 = _rdpSimplify(contour.slice(0, farIdx + 1), 0.75);
+    const part2 = _rdpSimplify(contour.slice(farIdx).concat([contour[0]]), 0.75);
+    const simplified = part1.slice(0, -1).concat(part2.slice(0, -1));
+
+    if (simplified.length < 4) return null;
+
+    // Normalize to [0..1]
+    return simplified.map(([x, y]) => [
+      Math.round((x / (mw - 1)) * 10000) / 10000,
+      Math.round((y / (mh - 1)) * 10000) / 10000
+    ]);
+  } catch (e) {
+    console.warn('Auto contour trace error:', e);
+    return null;
+  }
+}
+
+function getActiveApprovalContourPoints(img, labelW, labelH, fileW, fileH, contourMode, isCircle) {
+  if (contourMode !== 'auto' || isCircle) return null;
+
+  const bleedXRatio = (fileW > labelW + 0.1) ? Math.max(0, (fileW - labelW) / (2.0 * fileW)) : 0;
+  const bleedYRatio = (fileH > labelH + 0.1) ? Math.max(0, (fileH - labelH) / (2.0 * fileH)) : 0;
+
+  // Priority 1: Use exact vector cut contour from PDF if dimensions match closely
+  if (currentFile?.cut_contour_points && currentFile.cut_contour_points.length >= 3) {
+    const origCutW = currentFile.cut_width_mm || labelW;
+    const origCutH = currentFile.cut_height_mm || labelH;
+    if (Math.abs(labelW - origCutW) <= 0.5 && Math.abs(labelH - origCutH) <= 0.5) {
+      return currentFile.cut_contour_points;
+    }
+  }
+
+  // Priority 2: Trace silhouette from image and inset smoothly by shaped bleed
+  const key = `${img?.src?.slice(0, 64) || ''}|${bleedXRatio.toFixed(4)}|${bleedYRatio.toFixed(4)}`;
+  if (key === _cachedContourKey) return _cachedContourPoints;
+  _cachedContourKey = key;
+  _cachedContourPoints = traceShapeContourFromImage(img, bleedXRatio, bleedYRatio);
+  return _cachedContourPoints;
+}
+
+function drawNormalizedContour(ctx, pts, x, y, w, h, rotDeg, color, lineWidth, dashArr) {
+  if (!pts || pts.length < 3) return;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = lineWidth;
+  ctx.setLineDash(dashArr);
+  ctx.beginPath();
+  for (let i = 0; i < pts.length; i++) {
+    const nx = pts[i][0];
+    const ny = pts[i][1];
+    let u = nx, v = ny;
+    if (rotDeg === 90) {
+      u = 1.0 - ny; v = nx;
+    } else if (rotDeg === 180) {
+      u = 1.0 - nx; v = 1.0 - ny;
+    } else if (rotDeg === 270) {
+      u = ny; v = 1.0 - nx;
+    }
+    const px = x + u * w;
+    const py = y + v * h;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+  ctx.stroke();
+  ctx.setLineDash([]);
+}
 
 function initApprovalSheet() {
   document.getElementById('btnApprovalSheet')?.addEventListener('click', openApprovalModal);
@@ -202,6 +471,8 @@ function renderApprovalCanvas() {
   const pantoneStr = getVal('approvalPantone', 'відсутні');
   const noBrand = document.getElementById('approvalNoBranding')?.checked || false;
   const showCutContour = document.getElementById('approvalShowCutContour') ? document.getElementById('approvalShowCutContour').checked : true;
+  const contourMode = getVal('approvalContourMode', 'auto');
+  _lastRenderedContourPoints = null;
 
   const rotEl = document.getElementById('approvalRollRotation');
   const rawRot = rotEl ? rotEl.value : (currentLayout?.active?.rotation ?? currentLayout?.params?.chosen_rotation ?? 0);
@@ -591,9 +862,16 @@ function renderApprovalCanvas() {
       const ty = Math.min(py - 12 * s, Math.max(84 * s, cutY - 14 * s));
       drawCenteredText(apprDimsStr, cx, ty, 280 * s, 19.0, 13.0, true);
 
-      // Cut contour (optional — can be hidden for custom die-cut shapes)
+      // Cut contour (optional — auto-shaped or standard rect/circle)
+      const shapedPts = showCutContour
+        ? getActiveApprovalContourPoints(approvalLabelImage, labelW, labelH, fileW, fileH, contourMode, isApprCircle)
+        : null;
+      _lastRenderedContourPoints = shapedPts;
+
       if (showCutContour) {
-        if (isApprCircle) {
+        if (shapedPts) {
+          drawNormalizedContour(ctx, shapedPts, px, py, pw, ph, 0, cMagenta, 1.2 * s, [5 * s, 3 * s]);
+        } else if (isApprCircle) {
           // Thin dashed bounding box
           ctx.strokeStyle = '#888888';
           ctx.lineWidth = 0.6 * s;
@@ -820,7 +1098,9 @@ function renderApprovalCanvas() {
     }
 
     if (showCutContour) {
-      if (isApprCircle) {
+      if (_lastRenderedContourPoints) {
+        drawNormalizedContour(ctx, _lastRenderedContourPoints, lx0, ly0, visW, visH, rotDeg, cMagenta, 0.8 * s, [3 * s, 2 * s]);
+      } else if (isApprCircle) {
         // Thin dashed bounding box
         ctx.strokeStyle = '#888888';
         ctx.lineWidth = 0.6 * s;
@@ -900,6 +1180,7 @@ async function exportApprovalPdf() {
     pantone: getVal('approvalPantone', 'відсутні'),
     no_branding: document.getElementById('approvalNoBranding')?.checked || false,
     show_cut_contour: document.getElementById('approvalShowCutContour') ? document.getElementById('approvalShowCutContour').checked : true,
+    cut_contour_points: (document.getElementById('approvalShowCutContour')?.checked !== false && getVal('approvalContourMode', 'auto') === 'auto') ? _lastRenderedContourPoints : null,
     manager: getVal('approvalManager', ''),
     designer: getVal('approvalDesigner', ''),
     approved_by: getVal('approvalApprovedBy', ''),
