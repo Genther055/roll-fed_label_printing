@@ -90,6 +90,8 @@ def generate_approval_pdf(
     approval_date_str = data.get("approval_date", "")
     pantone_str = data.get("pantone", "відсутні")
     no_branding = bool(data.get("no_branding", False))
+    raw_show_cut = data.get("show_cut_contour", True)
+    show_cut_contour = raw_show_cut if isinstance(raw_show_cut, bool) else str(raw_show_cut).lower() not in ("false", "0", "no")
     winding_scheme = int(data.get("winding_scheme", 1))
     rot_map = {1: 0, 2: 180, 3: 90, 4: 270}
     if "roll_rotation" in data and data.get("roll_rotation") not in (None, ""):
@@ -340,11 +342,12 @@ def generate_approval_pdf(
             else:
                 cut_rect = placed_rect
 
-            if is_circle:
-                page.draw_rect(cut_rect, color=(0.55, 0.60, 0.65), width=0.4, dashes="[2.5 2] 0")
-                page.draw_oval(cut_rect, color=c_magenta, width=1.2, dashes="[5 3] 0")
-            else:
-                page.draw_rect(cut_rect, color=c_magenta, width=1.2, dashes="[5 3] 0")
+            if show_cut_contour:
+                if is_circle:
+                    page.draw_rect(cut_rect, color=(0.55, 0.60, 0.65), width=0.4, dashes="[2.5 2] 0")
+                    page.draw_oval(cut_rect, color=c_magenta, width=1.2, dashes="[5 3] 0")
+                else:
+                    page.draw_rect(cut_rect, color=c_magenta, width=1.2, dashes="[5 3] 0")
 
             # Centered dimension text strictly above the artwork (no overlapping)
             d_sz = _fit_font_size(fobj_bold, dims_str, 280, start_size=19.0, min_size=13.0)
@@ -484,12 +487,13 @@ def generate_approval_pdf(
         else:
             c_rect = l_rect
 
-        # Draw cut contour line on top
-        if is_circle:
-            page.draw_rect(c_rect, color=(0.55, 0.60, 0.65), width=0.4, dashes="[2.5 2] 0")
-            page.draw_oval(c_rect, color=c_magenta, width=0.8, dashes="[3 2] 0")
-        else:
-            page.draw_rect(c_rect, color=c_magenta, width=0.8, dashes="[3 2] 0")
+        # Draw cut contour line on top (optional for custom die-cut shapes)
+        if show_cut_contour:
+            if is_circle:
+                page.draw_rect(c_rect, color=(0.55, 0.60, 0.65), width=0.4, dashes="[2.5 2] 0")
+                page.draw_oval(c_rect, color=c_magenta, width=0.8, dashes="[3 2] 0")
+            else:
+                page.draw_rect(c_rect, color=c_magenta, width=0.8, dashes="[3 2] 0")
 
     # Dimension lines and red ticks across web edges (callout showing roll edge margin)
     dim_x = web_x1 + 14

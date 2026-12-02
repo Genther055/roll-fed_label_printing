@@ -201,6 +201,7 @@ function renderApprovalCanvas() {
   const approvalDateStr = getVal('approvalApprovalDate', '');
   const pantoneStr = getVal('approvalPantone', 'відсутні');
   const noBrand = document.getElementById('approvalNoBranding')?.checked || false;
+  const showCutContour = document.getElementById('approvalShowCutContour') ? document.getElementById('approvalShowCutContour').checked : true;
 
   const rotEl = document.getElementById('approvalRollRotation');
   const rawRot = rotEl ? rotEl.value : (currentLayout?.active?.rotation ?? currentLayout?.params?.chosen_rotation ?? 0);
@@ -590,28 +591,30 @@ function renderApprovalCanvas() {
       const ty = Math.min(py - 12 * s, Math.max(84 * s, cutY - 14 * s));
       drawCenteredText(apprDimsStr, cx, ty, 280 * s, 19.0, 13.0, true);
 
-      // Cut contour
-      if (isApprCircle) {
-        // Thin dashed bounding box
-        ctx.strokeStyle = '#888888';
-        ctx.lineWidth = 0.6 * s;
-        ctx.setLineDash([3 * s, 2 * s]);
-        ctx.strokeRect(cutX, cutY, cutW, cutH);
+      // Cut contour (optional — can be hidden for custom die-cut shapes)
+      if (showCutContour) {
+        if (isApprCircle) {
+          // Thin dashed bounding box
+          ctx.strokeStyle = '#888888';
+          ctx.lineWidth = 0.6 * s;
+          ctx.setLineDash([3 * s, 2 * s]);
+          ctx.strokeRect(cutX, cutY, cutW, cutH);
 
-        // Circular cut contour
-        ctx.strokeStyle = cMagenta;
-        ctx.lineWidth = 1.2 * s;
-        ctx.setLineDash([5 * s, 3 * s]);
-        ctx.beginPath();
-        ctx.ellipse(cutX + cutW / 2, cutY + cutH / 2, cutW / 2, cutH / 2, 0, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.setLineDash([]);
-      } else {
-        ctx.strokeStyle = cMagenta;
-        ctx.lineWidth = 1.2 * s;
-        ctx.setLineDash([5 * s, 3 * s]);
-        ctx.strokeRect(cutX, cutY, cutW, cutH);
-        ctx.setLineDash([]);
+          // Circular cut contour
+          ctx.strokeStyle = cMagenta;
+          ctx.lineWidth = 1.2 * s;
+          ctx.setLineDash([5 * s, 3 * s]);
+          ctx.beginPath();
+          ctx.ellipse(cutX + cutW / 2, cutY + cutH / 2, cutW / 2, cutH / 2, 0, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        } else {
+          ctx.strokeStyle = cMagenta;
+          ctx.lineWidth = 1.2 * s;
+          ctx.setLineDash([5 * s, 3 * s]);
+          ctx.strokeRect(cutX, cutY, cutW, cutH);
+          ctx.setLineDash([]);
+        }
       }
     } else {
     // Placeholder
@@ -816,27 +819,29 @@ function renderApprovalCanvas() {
       cLh = visH * (1.0 - 2.0 * bY);
     }
 
-    if (isApprCircle) {
-      // Thin dashed bounding box
-      ctx.strokeStyle = '#888888';
-      ctx.lineWidth = 0.6 * s;
-      ctx.setLineDash([2.5 * s, 2 * s]);
-      ctx.strokeRect(cLx, cLy, cLw, cLh);
+    if (showCutContour) {
+      if (isApprCircle) {
+        // Thin dashed bounding box
+        ctx.strokeStyle = '#888888';
+        ctx.lineWidth = 0.6 * s;
+        ctx.setLineDash([2.5 * s, 2 * s]);
+        ctx.strokeRect(cLx, cLy, cLw, cLh);
 
-      // Circular cut contour
-      ctx.strokeStyle = cMagenta;
-      ctx.lineWidth = 0.8 * s;
-      ctx.setLineDash([3 * s, 2 * s]);
-      ctx.beginPath();
-      ctx.ellipse(cLx + cLw / 2, cLy + cLh / 2, cLw / 2, cLh / 2, 0, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.setLineDash([]);
-    } else {
-      ctx.strokeStyle = cMagenta;
-      ctx.lineWidth = 0.8 * s;
-      ctx.setLineDash([3 * s, 2 * s]);
-      ctx.strokeRect(cLx, cLy, cLw, cLh);
-      ctx.setLineDash([]);
+        // Circular cut contour
+        ctx.strokeStyle = cMagenta;
+        ctx.lineWidth = 0.8 * s;
+        ctx.setLineDash([3 * s, 2 * s]);
+        ctx.beginPath();
+        ctx.ellipse(cLx + cLw / 2, cLy + cLh / 2, cLw / 2, cLh / 2, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      } else {
+        ctx.strokeStyle = cMagenta;
+        ctx.lineWidth = 0.8 * s;
+        ctx.setLineDash([3 * s, 2 * s]);
+        ctx.strokeRect(cLx, cLy, cLw, cLh);
+        ctx.setLineDash([]);
+      }
     }
   }
 
@@ -894,6 +899,7 @@ async function exportApprovalPdf() {
     core: getVal('approvalCore', '76'),
     pantone: getVal('approvalPantone', 'відсутні'),
     no_branding: document.getElementById('approvalNoBranding')?.checked || false,
+    show_cut_contour: document.getElementById('approvalShowCutContour') ? document.getElementById('approvalShowCutContour').checked : true,
     manager: getVal('approvalManager', ''),
     designer: getVal('approvalDesigner', ''),
     approved_by: getVal('approvalApprovedBy', ''),
