@@ -31,10 +31,24 @@ def get_cyrillic_font():
 
 def get_source_cut_clip(src_page, label_w_mm=None, label_h_mm=None, bleed_mm=0.0):
     """
-    Finds the cut contour rect or TrimBox in the source PDF page to clip to.
-    If none found, but label_w_mm and label_h_mm are smaller than page rect,
-    clips symmetrically around the center of the page.
+    Returns the source PDF clip rect INCLUDING bleed (запас під ніж).
+    Never strips bleed around shaped CutContours so the printed label keeps full knife allowance.
     """
+    page_rect = src_page.rect
+    pw_mm = page_rect.width * PT_TO_MM
+    ph_mm = page_rect.height * PT_TO_MM
+    bleed_pt = max(0.0, float(bleed_mm or 0.0)) * MM_TO_PT
+
+    # If target size (+ bleed) already matches full source page, keep entire page with bleed intact
+    if label_w_mm and label_h_mm:
+        want_w = float(label_w_mm) + 2.0 * float(bleed_mm or 0.0)
+        want_h = float(label_h_mm) + 2.0 * float(bleed_mm or 0.0)
+        if abs(pw_mm - want_w) <= 1.5 and abs(ph_mm - want_h) <= 1.5:
+            return page_rect
+        if abs(pw_mm - want_h) <= 1.5 and abs(ph_mm - want_w) <= 1.5:
+            return page_rect
+
+    # If a CutContour drawing exists, expand it outward by bleed_mm (clamped to page_rect)
     drawings = src_page.get_drawings()
     for d in drawings:
         color = d.get("color")
@@ -45,28 +59,28 @@ def get_source_cut_clip(src_page, label_w_mm=None, label_h_mm=None, bleed_mm=0.0
                 cand_w = r_rect.width * PT_TO_MM
                 cand_h = r_rect.height * PT_TO_MM
                 if cand_w > 5 and cand_h > 5:
-                    return r_rect
+                    if bleed_pt > 0:
+                        expanded = pymupdf.Rect(
+                            max(page_rect.x0, r_rect.x0 - bleed_pt),
+                            max(page_rect.y0, r_rect.y0 - bleed_pt),
+                            min(page_rect.x1, r_rect.x1 + bleed_pt),
+                            min(page_rect.y1, r_rect.y1 + bleed_pt),
+                        )
+                        return expanded
+                    return page_rect
+
     trimbox = getattr(src_page, 'trimbox', None)
-    if trimbox and round(trimbox.width, 1) != round(src_page.rect.width, 1):
-        return trimbox
-
-    # If label cut size is specified and smaller than page rect, clip symmetrically from center
-    if label_w_mm and label_h_mm:
-        pw_mm = src_page.rect.width * PT_TO_MM
-        ph_mm = src_page.rect.height * PT_TO_MM
-        if pw_mm > (label_w_mm + 0.5) or ph_mm > (label_h_mm + 0.5):
-            target_w_pt = label_w_mm * MM_TO_PT
-            target_h_pt = label_h_mm * MM_TO_PT
-            cx = (src_page.rect.x0 + src_page.rect.x1) / 2.0
-            cy = (src_page.rect.y0 + src_page.rect.y1) / 2.0
+    if trimbox and round(trimbox.width, 1) != round(page_rect.width, 1):
+        if bleed_pt > 0:
             return pymupdf.Rect(
-                cx - target_w_pt / 2.0,
-                cy - target_h_pt / 2.0,
-                cx + target_w_pt / 2.0,
-                cy + target_h_pt / 2.0
+                max(page_rect.x0, trimbox.x0 - bleed_pt),
+                max(page_rect.y0, trimbox.y0 - bleed_pt),
+                min(page_rect.x1, trimbox.x1 + bleed_pt),
+                min(page_rect.y1, trimbox.y1 + bleed_pt),
             )
+        return page_rect
 
-    return src_page.rect
+    return page_rect
 
 def generate_imposition_pdf(
     source_file_path,
@@ -240,7 +254,8 @@ def generate_imposition_pdf(
                 fill=(0, 0, 0)
             )
 
-    # 4. Place Labels with exact gaps (пропуски) between them
+    # 4. Place Labels with exact gaps (пропуски) and full bleed (запас під ніж)
+    bleed_pt = max(0.0, bleed_mm) * MM_TO_PT
     for pos in positions:
         cut_x_mm = pos["x"]
         cut_y_mm = pos["y"]
@@ -253,18 +268,24 @@ def generate_imposition_pdf(
             (cut_x_mm + cut_w_mm) * MM_TO_PT,
             (cut_y_mm + cut_h_mm) * MM_TO_PT
         )
+        bleed_rect = pymupdf.Rect(
+            target_rect.x0 - bleed_pt,
+            target_rect.y0 - bleed_pt,
+            target_rect.x1 + bleed_pt,
+            target_rect.y1 + bleed_pt
+        )
 
         if is_circle:
-            # Thin dashed bounding rectangle ("ті квадратики візуально просто залиш тонесечким пунктиром")
-            page1.draw_rect(target_rect, color=(0.55, 0.60, 0.65), width=0.25, dashes="[2 2] 0")
+            # Thin dashed bounding rectangle around bleed allowance
+            page1.draw_rect(bleed_rect, color=(0.55, 0.60, 0.65), width=0.25, dashes="[2 2] 0")
             if has_source:
                 rot_on_page = (pos["rotation"] + 270) % 360
                 if src_image_bytes:
-                    page1.insert_image(target_rect, stream=src_image_bytes, rotate=rot_on_page)
+                    page1.insert_image(bleed_rect, stream=src_image_bytes, rotate=rot_on_page)
                 elif is_pdf and src_doc:
-                    page1.show_pdf_page(target_rect, src_doc, 0, clip=src_clip, rotate=rot_on_page)
+                    page1.show_pdf_page(bleed_rect, src_doc, 0, clip=src_clip, rotate=rot_on_page)
                 else:
-                    page1.insert_image(target_rect, filename=source_file_path, rotate=rot_on_page)
+                    page1.insert_image(bleed_rect, filename=source_file_path, rotate=rot_on_page)
             else:
                 page1.draw_oval(target_rect, color=(0.85, 0.90, 0.95), fill=(1.0, 1.0, 1.0), width=0.3)
                 if cut_w_mm >= 12 and cut_h_mm >= 12:
@@ -284,17 +305,17 @@ def generate_imposition_pdf(
                     )
 
             if add_cut_lines:
-                # Circular cut contour line in magenta
-                page1.draw_oval(target_rect, color=(1.0, 0.0, 1.0), width=0.4)
+                # Circular contour line on bleed boundary (з запасом під ніж)
+                page1.draw_oval(bleed_rect, color=(1.0, 0.0, 1.0), width=0.4)
         else:
             if has_source:
                 rot_on_page = (pos["rotation"] + 270) % 360
                 if src_image_bytes:
-                    page1.insert_image(target_rect, stream=src_image_bytes, rotate=rot_on_page)
+                    page1.insert_image(bleed_rect, stream=src_image_bytes, rotate=rot_on_page)
                 elif is_pdf and src_doc:
-                    page1.show_pdf_page(target_rect, src_doc, 0, clip=src_clip, rotate=rot_on_page)
+                    page1.show_pdf_page(bleed_rect, src_doc, 0, clip=src_clip, rotate=rot_on_page)
                 else:
-                    page1.insert_image(target_rect, filename=source_file_path, rotate=rot_on_page)
+                    page1.insert_image(bleed_rect, filename=source_file_path, rotate=rot_on_page)
             else:
                 # Clean technical die-cut blank
                 page1.draw_rect(target_rect, color=(0.9, 0.93, 0.98), fill=(1.0, 1.0, 1.0), width=0.3)
@@ -314,7 +335,8 @@ def generate_imposition_pdf(
                     )
 
             if add_cut_lines:
-                page1.draw_rect(target_rect, color=(1.0, 0.0, 1.0), width=0.4)
+                # Outer boundary on bleed edge (межа етикетки з запасом під ніж)
+                page1.draw_rect(bleed_rect, color=(1.0, 0.0, 1.0), width=0.4)
 
     # 6. Millimeter Scale Ticks along bottom edge
     ruler_y_pt = (roll_w_mm - 1.0) * MM_TO_PT
