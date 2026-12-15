@@ -99,16 +99,30 @@ def index():
             return send_file(candidate, mimetype="text/html")
     return "ROLL-PRINT CAD is running."
 
+_SAMPLES_CACHE = None
+_INSPECT_CACHE = {}
+
+@app.route("/api/ping", methods=["GET"])
+@app.route("/ping", methods=["GET"])
+def api_ping():
+    return jsonify({"ok": True})
+
 @app.route("/api/samples", methods=["GET"])
 @app.route("/samples", methods=["GET"])
 def api_samples():
+    global _SAMPLES_CACHE
+    if _SAMPLES_CACHE is not None:
+        resp = jsonify({"samples": _SAMPLES_CACHE})
+        resp.headers["Cache-Control"] = "public, max-age=3600"
+        return resp
+
     samples = []
     if os.path.exists(SAMPLES_DIR):
         for fname in os.listdir(SAMPLES_DIR):
             if fname.lower().endswith(SUPPORTED_EXTS):
                 fpath = os.path.join(SAMPLES_DIR, fname)
                 try:
-                    info = inspect_file(fpath)
+                    info = inspect_file(fpath, max_preview_px=240)
                     clean_name = os.path.splitext(fname)[0]
                     samples.append({
                         "id": fname,
@@ -124,7 +138,10 @@ def api_samples():
                     })
                 except Exception as e:
                     print(f"Error inspecting sample {fname}: {e}")
-    return jsonify({"samples": samples})
+    _SAMPLES_CACHE = samples
+    resp = jsonify({"samples": samples})
+    resp.headers["Cache-Control"] = "public, max-age=3600"
+    return resp
 
 @app.route("/api/upload", methods=["POST"])
 @app.route("/upload", methods=["POST"])
@@ -154,9 +171,13 @@ def api_upload():
             "original_filename": filename,
             "file_type": info["file_type"],
             "type": "upload",
+            "total_width_mm": info.get("total_width_mm", cut_w),
+            "total_height_mm": info.get("total_height_mm", cut_h),
             "cut_width_mm": cut_w,
             "cut_height_mm": cut_h,
             "bleed_mm": bleed_val,
+            "has_cut_contour": info.get("has_cut_contour", False),
+            "cut_contour_points": info.get("cut_contour_points"),
             "preview_data_url": info["preview_data_url"]
         })
     except Exception as e:
@@ -178,8 +199,18 @@ def api_inspect():
         return jsonify({"error": "File not found"}), 404
 
     try:
-        info = inspect_file(fpath)
-        return jsonify(info)
+        mtime = os.path.getmtime(fpath)
+        cache_key = (fpath, mtime)
+        info = _INSPECT_CACHE.get(cache_key)
+        if info is None:
+            info = inspect_file(fpath, max_preview_px=900)
+            if len(_INSPECT_CACHE) > 32:
+                _INSPECT_CACHE.clear()
+            _INSPECT_CACHE[cache_key] = info
+        resp = jsonify(info)
+        if file_type == "sample":
+            resp.headers["Cache-Control"] = "public, max-age=3600"
+        return resp
     except Exception as e:
         return jsonify({"error": str(e)}), 500
 

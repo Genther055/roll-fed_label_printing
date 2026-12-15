@@ -6,10 +6,10 @@ import pymupdf
 PT_TO_MM = 25.4 / 72.0
 MM_TO_PT = 72.0 / 25.4
 
-def inspect_file(file_path):
+def inspect_file(file_path, max_preview_px=900):
     """
     Inspects a PDF or Image (PNG/JPG) file to extract dimensions,
-    cut contour, bleed, and generate a preview data URL.
+    cut contour, bleed, and generate a fast optimized preview data URL.
     """
     if not os.path.exists(file_path):
         raise FileNotFoundError(f"File not found: {file_path}")
@@ -17,9 +17,9 @@ def inspect_file(file_path):
     ext = os.path.splitext(file_path)[1].lower()
 
     if ext == ".pdf":
-        return _inspect_pdf(file_path)
+        return _inspect_pdf(file_path, max_preview_px=max_preview_px)
     elif ext in [".png", ".jpg", ".jpeg", ".tif", ".tiff", ".webp"]:
-        return _inspect_image(file_path)
+        return _inspect_image(file_path, max_preview_px=max_preview_px)
     else:
         raise ValueError(f"Unsupported file format: {ext}")
 
@@ -67,7 +67,7 @@ def _extract_drawing_points(drawing, page_rect):
         norm.append([nx, ny])
     return norm
 
-def _inspect_pdf(file_path):
+def _inspect_pdf(file_path, max_preview_px=900):
     doc = pymupdf.open(file_path)
     if len(doc) == 0:
         raise ValueError("PDF has no pages.")
@@ -137,11 +137,13 @@ def _inspect_pdf(file_path):
             cut_rect = rect
             bleed_mm = 0.0
 
-    # Render full page (with bleeds intact) so approval sheet can display bleeds outside the cut contour
-    pix = page.get_pixmap(dpi=200, alpha=True)
-    img_bytes = pix.tobytes("png")
+    # Render full page (with bleeds intact) as fast compact JPEG preview (export PDF still uses original vector file)
+    max_dim_in = max(rect.width, rect.height) / 72.0
+    target_dpi = min(140.0, max(48.0, float(max_preview_px) / max(0.25, max_dim_in)))
+    pix = page.get_pixmap(dpi=target_dpi, alpha=False)
+    img_bytes = pix.tobytes("jpeg", jpg_quality=82)
     base64_preview = base64.b64encode(img_bytes).decode("ascii")
-    data_url = f"data:image/png;base64,{base64_preview}"
+    data_url = f"data:image/jpeg;base64,{base64_preview}"
 
     doc.close()
 
@@ -158,7 +160,7 @@ def _inspect_pdf(file_path):
         "preview_data_url": data_url
     }
 
-def _inspect_image(file_path):
+def _inspect_image(file_path, max_preview_px=900):
     img = Image.open(file_path)
     dpi = img.info.get("dpi", (300, 300))
     dpi_x = float(dpi[0]) if dpi[0] > 0 else 300.0
@@ -168,14 +170,21 @@ def _inspect_image(file_path):
     w_mm = round((w_px / dpi_x) * 25.4, 1)
     h_mm = round((h_px / dpi_y) * 25.4, 1)
 
-    # Convert to thumbnail preview
+    # Fast compact JPEG preview flattened on white background
     thumb = img.copy()
-    thumb.thumbnail((800, 800), Image.Resampling.LANCZOS)
+    thumb.thumbnail((int(max_preview_px), int(max_preview_px)), Image.Resampling.BILINEAR)
+    if thumb.mode in ("RGBA", "LA", "P"):
+        rgba = thumb.convert("RGBA")
+        bg = Image.new("RGB", rgba.size, (255, 255, 255))
+        bg.paste(rgba, mask=rgba.split()[3])
+        thumb = bg
+    elif thumb.mode != "RGB":
+        thumb = thumb.convert("RGB")
     import io
     buf = io.BytesIO()
-    thumb.save(buf, format="PNG")
+    thumb.save(buf, format="JPEG", quality=82, optimize=False)
     base64_preview = base64.b64encode(buf.getvalue()).decode("ascii")
-    data_url = f"data:image/png;base64,{base64_preview}"
+    data_url = f"data:image/jpeg;base64,{base64_preview}"
 
     return {
         "filename": os.path.basename(file_path),
