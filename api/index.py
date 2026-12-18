@@ -163,6 +163,8 @@ def api_upload():
         cut_w = float(meta_w) if meta_w else info["cut_width_mm"]
         cut_h = float(meta_h) if meta_h else info["cut_height_mm"]
         bleed_val = float(meta_b) if meta_b else info["bleed_mm"]
+        total_w = float(meta_w) if meta_w else info.get("total_width_mm", cut_w)
+        total_h = float(meta_h) if meta_h else info.get("total_height_mm", cut_h)
 
         return jsonify({
             "id": unique_name,
@@ -171,8 +173,8 @@ def api_upload():
             "original_filename": filename,
             "file_type": info["file_type"],
             "type": "upload",
-            "total_width_mm": info.get("total_width_mm", cut_w),
-            "total_height_mm": info.get("total_height_mm", cut_h),
+            "total_width_mm": total_w,
+            "total_height_mm": total_h,
             "cut_width_mm": cut_w,
             "cut_height_mm": cut_h,
             "bleed_mm": bleed_val,

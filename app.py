@@ -56,9 +56,13 @@ class SamplesHandler(BaseHandler):
                             "original_filename": fname,
                             "file_type": info["file_type"],
                             "type": "sample",
+                            "total_width_mm": info.get("total_width_mm", info["cut_width_mm"]),
+                            "total_height_mm": info.get("total_height_mm", info["cut_height_mm"]),
                             "cut_width_mm": info["cut_width_mm"],
                             "cut_height_mm": info["cut_height_mm"],
                             "bleed_mm": info["bleed_mm"],
+                            "has_cut_contour": info.get("has_cut_contour", False),
+                            "cut_contour_points": info.get("cut_contour_points"),
                             "preview_data_url": info["preview_data_url"]
                         })
                     except Exception as e:
@@ -89,9 +93,13 @@ class UploadHandler(BaseHandler):
                 "original_filename": filename,
                 "file_type": info["file_type"],
                 "type": "upload",
+                "total_width_mm": info.get("total_width_mm", info["cut_width_mm"]),
+                "total_height_mm": info.get("total_height_mm", info["cut_height_mm"]),
                 "cut_width_mm": info["cut_width_mm"],
                 "cut_height_mm": info["cut_height_mm"],
                 "bleed_mm": info["bleed_mm"],
+                "has_cut_contour": info.get("has_cut_contour", False),
+                "cut_contour_points": info.get("cut_contour_points"),
                 "preview_data_url": info["preview_data_url"]
             })
         except Exception as e:

@@ -138,9 +138,11 @@ def _inspect_pdf(file_path, max_preview_px=900):
             bleed_mm = 0.0
 
     # Render full page (with bleeds intact) as fast compact JPEG preview (export PDF still uses original vector file)
-    max_dim_in = max(rect.width, rect.height) / 72.0
-    target_dpi = min(140.0, max(48.0, float(max_preview_px) / max(0.25, max_dim_in)))
-    pix = page.get_pixmap(dpi=target_dpi, alpha=False)
+    # Use explicit Matrix (avoids PyMuPDF fz_pixmap_xres_set int/float error when dpi is float)
+    max_dim_in = max(float(rect.width), float(rect.height)) / 72.0
+    target_dpi = int(round(min(140.0, max(48.0, float(max_preview_px) / max(0.25, max_dim_in)))))
+    scale = target_dpi / 72.0
+    pix = page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), alpha=False)
     img_bytes = pix.tobytes("jpeg", jpg_quality=82)
     base64_preview = base64.b64encode(img_bytes).decode("ascii")
     data_url = f"data:image/jpeg;base64,{base64_preview}"
